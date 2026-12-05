@@ -2188,7 +2188,9 @@ const onlineState = {
   intentionalClose: false,
   seqOut: 0,
   seqIn: 0,
+  matchSeq: 1,
   packetId: 1,
+  mqttReady: false,
   localRematch: false,
   remoteRematch: false,
   ws: null,
@@ -4285,6 +4287,9 @@ function executeResign(playerWhoResigned, isRemote = false) {
   }
   clearAutoSave();
   render();
+  if (typeof homeScreen !== 'undefined' && homeScreen && homeScreen.classList && homeScreen.classList.contains('show')) {
+    renderHomeScreen();
+  }
 }
 
 function updateStatus() {
@@ -4940,6 +4945,9 @@ function playMoveAt(v, isBotMove = false, isRemoteMove = false) {
   if (mode === 1 && turn === 2 && !isGameOver()) {
     scheduleBotMove(captured > 0 && isBotMove ? 380 : 280);
   }
+  if (typeof homeScreen !== 'undefined' && homeScreen && homeScreen.classList && homeScreen.classList.contains('show')) {
+    renderHomeScreen();
+  }
 }
 
 function onVertexClick(v) {
@@ -5034,10 +5042,12 @@ function renderDBModal(targetEntry = analyzedTargetEntry) {
 
   let p;
   let isBotMode = mode === 1;
+  let isOnlineMode = mode === 3;
   let customTimeline = null;
 
   if (analyzedTargetEntry) {
     const g = analyzedTargetEntry;
+    isOnlineMode = g.mode === 'online';
     isBotMode = (g.mode || 'bot') === 'bot';
     const singleProfile = createDefaultDB().profile;
     singleProfile.totalGames = 1;
@@ -5067,6 +5077,23 @@ function renderDBModal(targetEntry = analyzedTargetEntry) {
       const gTitle = g.title ? `« ${g.title} »` : `Partie du ${g.date || ''}`;
       singleInfo.textContent = `${gTitle} · Score ${g.humanScore || 0}-${g.botScore || 0}`;
     }
+  } else if (isOnlineMode) {
+    const onlineProfile = createDefaultDB().profile;
+    const movesArr = Array.isArray(currentGameLog.moves) ? currentGameLog.moves : [];
+    if (movesArr.length > 0) {
+      onlineProfile.totalGames = 1;
+      const ch = analyzeGameChronology(movesArr, 'online');
+      addChronoIntoProfile(onlineProfile, ch);
+      customTimeline = ch.timeline;
+    }
+    const r1 = computePlayerRatesAndArchetype(onlineProfile.sums, onlineProfile.totalHumanMoves, onlineProfile.totalHumanCaptures);
+    const r2 = computePlayerRatesAndArchetype(onlineProfile.sums2, onlineProfile.totalBotMoves, onlineProfile.totalBotCaptures);
+    onlineProfile.rates = r1.rates;
+    onlineProfile.archetype = r1.archetype;
+    onlineProfile.rates2 = r2.rates;
+    onlineProfile.archetype2 = r2.archetype;
+    p = onlineProfile;
+    if (singleBanner) singleBanner.style.display = 'none';
   } else {
     rebuildProfileFromAllGamesChronologically();
     recomputeProfileAndAdapt(false);
@@ -5074,24 +5101,28 @@ function renderDBModal(targetEntry = analyzedTargetEntry) {
     if (singleBanner) singleBanner.style.display = 'none';
   }
 
-  const lbl1 = isBotMode ? 'Vous' : 'J1';
-  const lbl2 = isBotMode
-    ? (analyzedTargetEntry && analyzedTargetEntry.botName ? `Ordinateur (${analyzedTargetEntry.botName})` : `Ordinateur (${getBotProfile().short})`)
-    : 'J2';
+  const lbl1 = isOnlineMode
+    ? (onlineState.myPlayer === 1 ? 'Vous' : 'Adversaire')
+    : (isBotMode ? 'Vous' : 'J1');
+  const lbl2 = isOnlineMode
+    ? (onlineState.myPlayer === 2 ? 'Vous' : 'Adversaire')
+    : (isBotMode
+      ? (analyzedTargetEntry && analyzedTargetEntry.botName ? `Ordinateur (${analyzedTargetEntry.botName})` : `Ordinateur (${getBotProfile().short})`)
+      : 'J2');
 
   const liveNow = !analyzedTargetEntry && hasActiveLiveAnalysis();
   document.getElementById('dbModalTitle').textContent = analyzedTargetEntry
     ? 'Analyse de la partie sélectionnée'
-    : (isBotMode ? 'Analyse de la partie — Mode Solo' : 'Analyse de la partie — Mode 2 Joueurs');
+    : (isOnlineMode ? 'Analyse de la partie — En ligne' : (isBotMode ? 'Analyse de la partie — Mode Solo' : 'Analyse de la partie — Mode 2 Joueurs'));
   document.getElementById('dbTotalGames').textContent = p.totalGames;
   document.getElementById('dbRecord').textContent = analyzedTargetEntry
     ? `${analyzedTargetEntry.humanScore || 0} - ${analyzedTargetEntry.botScore || 0}`
-    : liveNow
+    : (liveNow || isOnlineMode)
       ? `${scores[1]} - ${scores[2]}`
       : `${p.humanWins} - ${p.botWins}`;
   document.getElementById('dbRecordLbl').textContent = analyzedTargetEntry
     ? (isBotMode ? 'Score (Vous - Ordi)' : 'Score (Bleu - Rouge)')
-    : liveNow
+    : (liveNow || isOnlineMode)
       ? (isBotMode ? 'Score en cours (Vous - Ordi)' : 'Score en cours (Bleu - Rouge)')
       : (isBotMode ? 'Vous vs Ordinateur' : 'Bleu vs Rouge');
   document.getElementById('dbTotalMoves').textContent = `${p.totalHumanMoves} / ${p.totalBotMoves}`;
@@ -5121,8 +5152,8 @@ function renderDBModal(targetEntry = analyzedTargetEntry) {
   const timelineEl = document.getElementById('dbTimeline');
   timelineEl.innerHTML = '';
   let latestTimeline = null;
-  if (analyzedTargetEntry) {
-    latestTimeline = customTimeline;
+  if (analyzedTargetEntry || isOnlineMode) {
+    latestTimeline = customTimeline || [];
   } else if (hasActiveLiveAnalysis()) {
     latestTimeline = analyzeGameChronology(currentGameLog.moves, isBotMode ? 'bot' : '2p').timeline;
   } else if (blocusDB.games.length > 0 && blocusDB.games[0].chronology && blocusDB.games[0].chronology.timeline) {
@@ -5131,6 +5162,7 @@ function renderDBModal(targetEntry = analyzedTargetEntry) {
   lastRenderedDBContext = {
     profile: p,
     isBotMode,
+    isOnlineMode,
     targetEntry: analyzedTargetEntry,
     lbl1,
     lbl2,
@@ -5232,19 +5264,20 @@ function renderDetailedAnalysisExplanation() {
 
   // 1. Synthèse générale
   const secOverview = mkSection('1. Ce que couvre cette analyse');
+  const modeTxt = ctx.isOnlineMode ? 'Mode En ligne' : (ctx.isBotMode ? 'Mode Solo' : 'Mode 2 Joueurs');
   if (ctx.targetEntry) {
     const g = ctx.targetEntry;
     const gTitle = g.title ? `« ${g.title} »` : `du ${g.date || ''}`;
     secOverview.appendChild(mkPara(
-      `Vous consultez l'analyse ciblée de la partie ${gTitle} (${ctx.isBotMode ? 'Mode Solo' : 'Mode 2 Joueurs'}), sur un score de ${g.humanScore || 0} à ${g.botScore || 0}.`
+      `Vous consultez l'analyse ciblée de la partie ${gTitle} (${modeTxt}), sur un score de ${g.humanScore || 0} à ${g.botScore || 0}.`
     ));
   } else if (hasActiveLiveAnalysis()) {
     secOverview.appendChild(mkPara(
-      `Vous consultez l'analyse de la partie en cours (${ctx.isBotMode ? 'Mode Solo' : 'Mode 2 Joueurs'}), sur un score actuel de ${scores[1]} à ${scores[2]} (${p.totalGames} partie${p.totalGames > 1 ? 's' : ''} incluse${p.totalGames > 1 ? 's' : ''}).`
+      `Vous consultez l'analyse de la partie en cours (${modeTxt}), sur un score actuel de ${scores[1]} à ${scores[2]} (${p.totalGames} partie${p.totalGames > 1 ? 's' : ''} incluse${p.totalGames > 1 ? 's' : ''}).`
     ));
   } else {
     secOverview.appendChild(mkPara(
-      `Vous consultez l'analyse globale (${ctx.isBotMode ? 'Mode Solo' : 'Mode 2 Joueurs'}) portant sur ${p.totalGames} partie${p.totalGames > 1 ? 's' : ''} (bilan : ${p.humanWins} victoire${p.humanWins > 1 ? 's' : ''} Bleu pour ${p.botWins} Rouge${p.draws ? `, ${p.draws} nul(s)` : ''}).`
+      `Vous consultez l'analyse globale (${modeTxt}) portant sur ${p.totalGames} partie${p.totalGames > 1 ? 's' : ''} (bilan : ${p.humanWins} victoire${p.humanWins > 1 ? 's' : ''} Bleu pour ${p.botWins} Rouge${p.draws ? `, ${p.draws} nul(s)` : ''}).`
     ));
   }
   const capRate1 = m1 > 0 ? (c1 / m1).toFixed(2) : '0.00';
@@ -6145,6 +6178,8 @@ function cancelOnlineSession(notifyRemote = true) {
   onlineState.remotePeerId = null;
   onlineState.seqOut = 0;
   onlineState.seqIn = 0;
+  onlineState.matchSeq = 1;
+  onlineState.mqttReady = false;
   onlineState.localRematch = false;
   onlineState.remoteRematch = false;
   onlineState.rxBuf = new Uint8Array(0);
@@ -6163,7 +6198,7 @@ function cancelOnlineSession(notifyRemote = true) {
   if (joinBtn) joinBtn.disabled = false;
   if (quickBtn) quickBtn.disabled = false;
   if (quickCancelBtn) quickCancelBtn.style.display = 'none';
-  if (rematchBtn) rematchBtn.style.display = 'none';
+  if (rematchBtn) { rematchBtn.style.display = 'none'; rematchBtn.disabled = false; }
   if (rematchLbl) rematchLbl.textContent = 'Demander une revanche';
 }
 
@@ -6188,6 +6223,7 @@ function startOnlineMatch(myPlayer, starterPlayer) {
   onlineState.opponentLeft = false;
   onlineState.seqOut = 0;
   onlineState.seqIn = 0;
+  onlineState.matchSeq = 1;
   onlineState.localRematch = false;
   onlineState.remoteRematch = false;
   if (onlineState.helloTimer) { clearInterval(onlineState.helloTimer); onlineState.helloTimer = null; }
@@ -6196,7 +6232,7 @@ function startOnlineMatch(myPlayer, starterPlayer) {
 
   const rematchBtn = document.getElementById('menuOnlineRematch');
   const rematchLbl = document.getElementById('menuOnlineRematchLbl');
-  if (rematchBtn) rematchBtn.style.display = 'none';
+  if (rematchBtn) { rematchBtn.style.display = 'none'; rematchBtn.disabled = false; }
   if (rematchLbl) rematchLbl.textContent = 'Demander une revanche';
 
   mode = 3;
@@ -6211,11 +6247,12 @@ function restartOnlineMatch() {
   onlineState.starter = onlineState.starter === 1 ? 2 : 1;
   onlineState.seqOut = 0;
   onlineState.seqIn = 0;
+  onlineState.matchSeq = (onlineState.matchSeq || 1) + 1;
   onlineState.localRematch = false;
   onlineState.remoteRematch = false;
   const rematchBtn = document.getElementById('menuOnlineRematch');
   const rematchLbl = document.getElementById('menuOnlineRematchLbl');
-  if (rematchBtn) rematchBtn.style.display = 'none';
+  if (rematchBtn) { rematchBtn.style.display = 'none'; rematchBtn.disabled = false; }
   if (rematchLbl) rematchLbl.textContent = 'Demander une revanche';
   resetGame(`Revanche en ligne (${onlineState.roomCode}) — ${onlineState.starter === onlineState.myPlayer ? 'vous commencez' : 'l’adversaire commence'}.`);
 }
@@ -6320,31 +6357,44 @@ function handleOnlineMessage(data) {
     sendOnlinePayload({
       type: 'sync_state',
       from: onlineState.peerId,
+      matchSeq: onlineState.matchSeq || 1,
       starter: onlineState.starter,
       seq: onlineState.seqOut,
       resignedBy,
-      moves: currentGameLog.moves.map(m => ({ idx: m.idx, p: m.p }))
+      moves: currentGameLog.moves.map(m => ({
+        idx: typeof m.idx === 'number' ? m.idx : idxOf(m.c, m.r),
+        c: m.c,
+        r: m.r,
+        p: m.p
+      }))
     });
     return;
   }
 
   if (data.type === 'sync_state' && onlineState.gameStarted && mode === 3) {
     if (!Array.isArray(data.moves)) return;
-    const hasNewMoves = data.moves.length > currentGameLog.moves.length;
+    const remoteMatchSeq = Number(data.matchSeq) || 1;
+    const isNewMatch = remoteMatchSeq > (onlineState.matchSeq || 1);
+    const hasNewMoves = isNewMatch || data.moves.length > currentGameLog.moves.length;
     const remoteResign = (data.resignedBy === 1 || data.resignedBy === 2) ? data.resignedBy : 0;
     if (!hasNewMoves && (!remoteResign || resignedBy !== 0)) return;
     if (hasNewMoves) {
       const starterVal = data.starter === 2 ? 2 : 1;
       onlineState.starter = starterVal;
+      onlineState.matchSeq = remoteMatchSeq;
+      onlineState.seqOut = 0;
+      onlineState.localRematch = false;
+      onlineState.remoteRematch = false;
       resetGame('Synchronisation de la partie en ligne...');
       for (const m of data.moves) {
-        const v = verts[m.idx];
+        const mIdx = (typeof m.idx === 'number') ? m.idx : ((typeof m.c === 'number' && typeof m.r === 'number') ? idxOf(m.c, m.r) : -1);
+        const v = mIdx >= 0 ? verts[mIdx] : null;
         if (v && isUsableVertex(v) && !insideClosedEncadrement(v)) {
           turn = m.p === 2 ? 2 : 1;
           playMoveAt(v, false, true);
         }
       }
-      onlineState.seqIn = Math.max(onlineState.seqIn, Number(data.seq) || 0);
+      onlineState.seqIn = Math.max(isNewMatch ? 0 : onlineState.seqIn, Number(data.seq) || 0);
     }
     if (remoteResign && resignedBy === 0) {
       executeResign(remoteResign, true);
@@ -6361,7 +6411,7 @@ function handleOnlineMessage(data) {
       sendOnlinePayload({ type: 'rematch_go', from: onlineState.peerId });
       restartOnlineMatch();
     } else {
-      if (rematchBtn) rematchBtn.style.display = 'flex';
+      if (rematchBtn) { rematchBtn.style.display = 'flex'; rematchBtn.disabled = false; }
       const rematchLbl = document.getElementById('menuOnlineRematchLbl');
       if (rematchLbl) rematchLbl.textContent = 'Accepter la revanche';
       msg('Votre adversaire propose une revanche ! Ouvrez le menu pour accepter.');
@@ -6420,9 +6470,11 @@ function processMqttBuffer() {
         sendOnlineRaw(mqttBuildSubscribe(nextMqttPid(), subTopic));
       } else {
         setOnlineLobbyStatus('Connexion refusée par le relais.', 'err');
+        try { if (onlineState.ws) onlineState.ws.close(); } catch (e) {}
       }
     } else if (pktType === 0x90) {
       onlineState.connected = true;
+      onlineState.mqttReady = true;
       if (onlineState.connectTimer) { clearTimeout(onlineState.connectTimer); onlineState.connectTimer = null; }
       if (onlineState.pingTimer) clearInterval(onlineState.pingTimer);
       onlineState.pingTimer = setInterval(() => {
@@ -6490,23 +6542,30 @@ function connectOnlineSocket(relayIdx, onRelayFailure) {
   const relay = ONLINE_RELAYS[relayIdx] || ONLINE_RELAYS[0];
   onlineState.relayIdx = relayIdx;
   onlineState.intentionalClose = false;
+  onlineState.mqttReady = false;
   onlineState.rxBuf = new Uint8Array(0);
 
-  let opened = false;
+  let failHandled = false;
+  const triggerFailure = () => {
+    if (failHandled || onlineState.intentionalClose || onlineState.mqttReady) return;
+    failHandled = true;
+    if (onlineState.connectTimer) { clearTimeout(onlineState.connectTimer); onlineState.connectTimer = null; }
+    if (onRelayFailure) onRelayFailure();
+  };
+
   const ws = new WebSocket(relay.url, 'mqtt');
   ws.binaryType = 'arraybuffer';
   onlineState.ws = ws;
 
   if (onlineState.connectTimer) clearTimeout(onlineState.connectTimer);
   onlineState.connectTimer = setTimeout(() => {
-    if (!opened && onlineState.ws === ws) {
+    if (!onlineState.mqttReady && onlineState.ws === ws) {
       try { ws.close(); } catch (e) {}
-      if (onRelayFailure) onRelayFailure();
+      triggerFailure();
     }
   }, 4500);
 
   ws.onopen = () => {
-    opened = true;
     sendOnlineRaw(mqttBuildConnect('blocus_' + onlineState.peerId + '_' + Date.now().toString(36)));
   };
 
@@ -6522,16 +6581,16 @@ function connectOnlineSocket(relayIdx, onRelayFailure) {
   };
 
   ws.onerror = () => {
-    if (!opened && onRelayFailure) {
-      if (onlineState.connectTimer) { clearTimeout(onlineState.connectTimer); onlineState.connectTimer = null; }
-      onRelayFailure();
-    }
+    if (!onlineState.mqttReady) triggerFailure();
   };
 
   ws.onclose = () => {
     if (onlineState.pingTimer) { clearInterval(onlineState.pingTimer); onlineState.pingTimer = null; }
     if (onlineState.intentionalClose) return;
-    if (!opened && onRelayFailure) return;
+    if (!onlineState.mqttReady) {
+      triggerFailure();
+      return;
+    }
     onlineState.connected = false;
     if (onlineState.gameStarted && mode === 3 && !onlineState.opponentLeft) {
       updateStatus();
@@ -6649,6 +6708,10 @@ function requestOnlineRematch() {
     restartOnlineMatch();
   } else {
     sendOnlinePayload({ type: 'rematch_req', from: onlineState.peerId });
+    const rematchBtn = document.getElementById('menuOnlineRematch');
+    const rematchLbl = document.getElementById('menuOnlineRematchLbl');
+    if (rematchBtn) rematchBtn.disabled = true;
+    if (rematchLbl) rematchLbl.textContent = 'Revanche demandée...';
     msg('Demande de revanche envoyée à votre adversaire.');
   }
 }
